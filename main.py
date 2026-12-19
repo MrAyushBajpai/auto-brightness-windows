@@ -13,9 +13,11 @@ import threading
 import webbrowser
 import sys
 
-# Global flag to indicate whether the application is running
 running = True
 auto_mode = True
+DEFAULT_LOW_BRIGHTNESS = 50
+DEFAULT_HIGH_BRIGHTNESS = 255
+
 
 def exit_program(icon=None):
     global running
@@ -24,95 +26,144 @@ def exit_program(icon=None):
         icon.stop()
     root.quit()
     root.destroy()
-    sys.exit()  # Ensure the script exits
+
 
 def hide_to_tray():
     root.withdraw()
     create_tray_icon()
 
+
 def restore_from_tray(icon):
     logging.info("Restoring window from tray")
     root.deiconify()
-    icon.stop()  # Stop the icon when restoring
+    icon.stop()
+
 
 def default_function(icon):
     logging.info("Default function triggered")
     restore_from_tray(icon)
 
-def on_exit(icon):
-    exit_program(icon)
 
 def create_tray_icon():
-    image = Image.open("icon.ico")  # Ensure this path is correct
+    image = Image.open("icon.ico")
     icon = pystray.Icon(
         name="Adaptive Brightness Control",
         icon=image,
         title="Adaptive Brightness Control",
         menu=pystray.Menu(
             pystray.MenuItem(text="Launch App", action=default_function, default=True)
-        )
+        ),
     )
-    
-    # Override the left-click behavior to trigger the default function
-    icon.on_left_click = lambda: default_function(icon, None)
-    
-    # Start the tray icon on a separate thread
+
+    icon.on_left_click = lambda: default_function(icon)
+
     icon_thread = threading.Thread(target=icon.run)
     icon_thread.start()
     return icon_thread
 
+
+def clear_large_log_file(log_path, max_size_in_bytes):
+    try:
+        if os.path.getsize(log_path) > max_size_in_bytes:
+            with open(log_path, "w"):
+                pass
+            logging.info("Log file cleared due to large size")
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        logging.error("Error while clearing log file: %s", str(e))
+
+
+def frame_brightness(frame):
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    return float(np.mean(gray))
+
+
+def compute_screen_brightness(avg_brightness, low_brightness, high_brightness):
+    brightness_range = high_brightness - low_brightness
+    if brightness_range == 0:
+        return 100 if avg_brightness >= high_brightness else 0
+    screen_brightness = int(((avg_brightness - low_brightness) / brightness_range) * 100)
+    return max(min(screen_brightness, 100), 0)
+
+
+def save_calibration(calibration_file, low_brightness, high_brightness):
+    with open(calibration_file, "w") as f:
+        f.write("# Calibration data for Adaptive Brightness Control\n")
+        f.write(f"low_brightness = {low_brightness}\n")
+        f.write(f"high_brightness = {high_brightness}\n")
+
+
+def load_calibration(
+    calibration_file,
+    default_low=DEFAULT_LOW_BRIGHTNESS,
+    default_high=DEFAULT_HIGH_BRIGHTNESS,
+):
+    values = {
+        "low_brightness": float(default_low),
+        "high_brightness": float(default_high),
+    }
+
+    if not os.path.exists(calibration_file):
+        save_calibration(
+            calibration_file, values["low_brightness"], values["high_brightness"]
+        )
+        logging.info("Default calibration data saved.")
+        return values["low_brightness"], values["high_brightness"]
+
+    with open(calibration_file, "r") as f:
+        for line in f:
+            if "=" not in line:
+                continue
+            key, raw_value = line.split("=", 1)
+            key = key.strip()
+            if key not in values:
+                continue
+            try:
+                values[key] = float(raw_value.strip())
+            except ValueError:
+                logging.warning("Ignoring invalid %s value: %s", key, raw_value.strip())
+
+    logging.info("Calibration data loaded.")
+    return values["low_brightness"], values["high_brightness"]
+
+
 def main():
     global root, cap
 
-    # Set up logging
     log_file = "log.txt"
     logging.basicConfig(
         filename=log_file, level=logging.INFO, format="[%(asctime)s]: %(message)s"
     )
 
-    def clear_large_log_file(log_path, max_size_in_bytes):
-        """Clear the log file if its size exceeds the specified limit."""
-        try:
-            log_size = os.path.getsize(log_path)
-            if log_size > max_size_in_bytes:
-                open(log_path, "w").close()
-                logging.info("Log file cleared due to large size")
-        except Exception as e:
-            logging.error("Error while clearing log file: %s", str(e))
-
     def calibrate_low_brightness():
-        global low_brightness, calibration_data_updated
+        nonlocal low_brightness, calibration_data_updated
         messagebox.showinfo("Calibration", "Please aim the camera at a low-light environment and press OK to calibrate.")
         ret, frame = cap.read()
         if not ret:
             logging.error("Failed to capture frame for low brightness calibration")
             messagebox.showerror("Error", "Failed to capture frame for low brightness calibration")
             return
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        low_brightness = np.mean(gray)
+        low_brightness = frame_brightness(frame)
         logging.info("Low brightness calibrated to: %f", low_brightness)
         calibration_data_updated = True
         messagebox.showinfo("Calibration", f"Low brightness calibrated to: {low_brightness:.2f}")
 
     def calibrate_high_brightness():
-        global high_brightness, calibration_data_updated
+        nonlocal high_brightness, calibration_data_updated
         messagebox.showinfo("Calibration", "Please aim the camera at a well-lit environment and press OK to calibrate.")
         ret, frame = cap.read()
         if not ret:
             logging.error("Failed to capture frame for high brightness calibration")
             messagebox.showerror("Error", "Failed to capture frame for high brightness calibration")
             return
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        high_brightness = np.mean(gray)
+        high_brightness = frame_brightness(frame)
         logging.info("High brightness calibrated to: %f", high_brightness)
         calibration_data_updated = True
         messagebox.showinfo("Calibration", f"High brightness calibrated to: {high_brightness:.2f}")
 
     def save_calibration_data():
-        with open(calibration_file, "w") as f:
-            f.write("# Calibration data for Adaptive Brightness Control\n")
-            f.write(f"low_brightness = {low_brightness}\n")
-            f.write(f"high_brightness = {high_brightness}\n")
+        save_calibration(calibration_file, low_brightness, high_brightness)
         logging.info("Calibration data saved.")
         messagebox.showinfo("Calibration", "Calibration data saved.")
 
@@ -121,40 +172,15 @@ def main():
         calibrate_high_brightness()
         save_calibration_data()
 
-    # Clear log file if its size is larger than 1 MB
     clear_large_log_file(log_file, 1024 * 1024)
 
-    # Log program start
     logging.info("Program started")
 
-    # Initialize the camera
     cap = cv2.VideoCapture(0)
 
-    # Calibration settings
     calibration_file = "brightness_calibration.txt"
-    default_low_brightness = 50  # default minimum brightness value
-    default_high_brightness = 255  # default maximum brightness value
-    calibration_data_updated = False  # To track if calibration data is updated
-
-    # Load or create calibration data
-    low_brightness = default_low_brightness
-    high_brightness = default_high_brightness
-
-    if not os.path.exists(calibration_file):
-        with open(calibration_file, "w") as f:
-            f.write("# Calibration data for Adaptive Brightness Control\n")
-            f.write(f"low_brightness = {default_low_brightness}\n")
-            f.write(f"high_brightness = {default_high_brightness}\n")
-        logging.info("Default calibration data saved.")
-    else:
-        with open(calibration_file, "r") as f:
-            lines = f.readlines()
-            for line in lines:
-                if line.startswith("low_brightness"):
-                    low_brightness = float(line.split("=")[1].strip())
-                elif line.startswith("high_brightness"):
-                    high_brightness = float(line.split("=")[1].strip())
-        logging.info("Calibration data loaded.")
+    calibration_data_updated = False
+    low_brightness, high_brightness = load_calibration(calibration_file)
 
 
     def center_window(window, width, height):
@@ -192,7 +218,6 @@ def main():
     hide_button = ttk.Button(frame, text="Hide to Tray", command=hide_to_tray)
     hide_button.pack(pady=10, fill=tk.X)
 
-# --- NEW CODE START ---
     def toggle_auto_mode():
         global auto_mode
         auto_mode = not auto_mode
@@ -203,12 +228,9 @@ def main():
             auto_button.config(text="Resume Auto Mode")
             logging.info("Auto brightness paused")
 
-        
     auto_button = ttk.Button(frame, text="Pause Auto Mode", command=toggle_auto_mode)
     auto_button.pack(pady=10, fill=tk.X)
-    # --- NEW CODE END ---
 
-    
     exit_button = ttk.Button(frame, text="Exit", command=lambda: exit_program(None))
     exit_button.pack(pady=10, fill=tk.X)
 
@@ -227,40 +249,25 @@ def main():
 
     def main_loop():
         if running:
-            # new code start here
             if not auto_mode:
-                # Skip brightness adjustment if paused
                 root.after(100, main_loop)
                 return
-               # new code end here
 
-            # Read the camera frame
             ret, frame = cap.read()
             if not ret:
                 logging.error("Failed to capture frame from camera")
                 root.after(100, main_loop)
                 return
 
-            # Convert the frame to grayscale
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-
-            # Calculate the average brightness of the frame
-            avg_brightness = np.mean(gray)
-
-            # Map the brightness range to the screen brightness range
-            brightness_range = high_brightness - low_brightness
-            brightness_offset = low_brightness
-            screen_brightness = int(
-                ((avg_brightness - brightness_offset) / brightness_range) * 100
+            avg_brightness = frame_brightness(frame)
+            screen_brightness = compute_screen_brightness(
+                avg_brightness, low_brightness, high_brightness
             )
-
-            # Adjust the screen brightness within the valid range (0-100)
-            screen_brightness = max(min(screen_brightness, 100), 0)
             try:
                 sbc.set_brightness(screen_brightness)
             except sbc.ScreenBrightnessError as e:
                 logging.error("Failed to set screen brightness: %s", str(e))
-            
+
             root.after(100, main_loop)
 
     root.after(100, main_loop)
