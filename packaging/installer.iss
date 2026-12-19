@@ -6,7 +6,7 @@
 AppId={{8F6D3C5B-4B7A-4F8E-9C1B-2E5A7D3F1C90}
 AppName=Auto Brightness
 AppVersion={#AppVersion}
-AppPublisher=Ayush Bajpai
+AppPublisher=Anjali Shakya & Ayush Bajpai
 AppPublisherURL=https://github.com/MrAyushBajpai/auto-brightness-windows
 AppSupportURL=https://github.com/MrAyushBajpai/auto-brightness-windows/issues
 DefaultDirName={autopf}\AutoBrightness
