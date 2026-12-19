@@ -19,11 +19,11 @@ TEMPLATE = """VSVersionInfo(
         StringTable(
           "040904B0",
           [
-            StringStruct("CompanyName", "Ayush Bajpai"),
+            StringStruct("CompanyName", "Anjali Shakya & Ayush Bajpai"),
             StringStruct("FileDescription", "Auto Brightness for Windows"),
             StringStruct("FileVersion", "{version}.0"),
             StringStruct("InternalName", "AutoBrightness"),
-            StringStruct("LegalCopyright", "Copyright (c) 2023-2026 Ayush Bajpai"),
+            StringStruct("LegalCopyright", "Copyright (c) 2023-2026 Ayush Bajpai & Anjali Shakya"),
             StringStruct("OriginalFilename", "AutoBrightness.exe"),
             StringStruct("ProductName", "Auto Brightness"),
             StringStruct("ProductVersion", "{version}.0"),

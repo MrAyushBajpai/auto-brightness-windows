@@ -95,6 +95,10 @@ GitHub Actions workflows:
 - [ci.yml](.github/workflows/ci.yml) - runs lint, syntax check, and unit tests on `windows-latest` for pushes and PRs to `main`.
 - [release.yml](.github/workflows/release.yml) - triggered on `v*` tags (or manual dispatch) to build the custom-bootloader PyInstaller bundle, Inno Setup installer, portable zip, and SHA-256 checksums.
 
+## Contributors
+
+Designed by Anjali Shakya and Ayush Bajpai with 💓
+
 ## License
 
 MIT - see [LICENSE](LICENSE).

@@ -511,6 +511,16 @@ def main():
         command=lambda: hide_to_tray(on_toggle_auto=toggle_auto_mode),
     ).pack(side="left")
 
+    github_label = ctk.CTkLabel(
+        footer,
+        text="GitHub",
+        font=ctk.CTkFont(family="Segoe UI", size=11),
+        text_color=ACCENT,
+        cursor="hand2",
+    )
+    github_label.pack(side="left", padx=(12, 0))
+    github_label.bind("<Button-1>", lambda _e: webbrowser.open(GITHUB_URL))
+
     ctk.CTkButton(
         footer,
         text="Exit",
@@ -529,20 +539,10 @@ def main():
 
     ctk.CTkLabel(
         credit_row,
-        text="Designed by Anjali Shakya",
+        text="Designed by Anjali Shakya and Ayush Bajpai with love",
         font=ctk.CTkFont(family="Segoe UI", size=11),
         text_color=TEXT_MUTED,
-    ).pack(side="left")
-
-    github_label = ctk.CTkLabel(
-        credit_row,
-        text="GitHub",
-        font=ctk.CTkFont(family="Segoe UI", size=11),
-        text_color=ACCENT,
-        cursor="hand2",
-    )
-    github_label.pack(side="right")
-    github_label.bind("<Button-1>", lambda _e: webbrowser.open(GITHUB_URL))
+    ).pack(anchor="center")
 
     def worker_loop():
         nonlocal last_brightness, camera_ok
