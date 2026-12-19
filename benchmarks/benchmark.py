@@ -81,7 +81,7 @@ def get_cpu_name():
 
 
 def get_environment():
-    packages = ["opencv-python", "numpy", "screen_brightness_control", "Pillow", "pystray", "ttkthemes"]
+    packages = ["opencv-python", "numpy", "screen_brightness_control", "Pillow", "pystray", "customtkinter"]
     versions = {name: version(name) for name in packages}
     try:
         monitors = sbc.list_monitors()

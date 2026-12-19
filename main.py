@@ -1,43 +1,75 @@
-import cv2
-import numpy as np
-import screen_brightness_control as sbc
-import os
 import logging
-import tkinter as tk
-from tkinter import messagebox
-from tkinter import ttk
-from ttkthemes import ThemedTk
-from PIL import Image
-import pystray
+import os
+import sys
 import threading
 import webbrowser
-import sys
+from pathlib import Path
+from tkinter import messagebox
+
+import customtkinter as ctk
+import cv2
+import numpy as np
+import pystray
+import screen_brightness_control as sbc
+from PIL import Image
 
 running = True
 auto_mode = True
+stop_event = threading.Event()
+active_icon = None
+
 DEFAULT_LOW_BRIGHTNESS = 50
 DEFAULT_HIGH_BRIGHTNESS = 255
 POLL_INTERVAL_MS = 250
 BRIGHTNESS_MIN_DELTA = 2
 
+WINDOW_BG = "#18181b"
+SURFACE_BG = "#222226"
+BORDER_COLOR = "#323238"
+TEXT_PRIMARY = "#f4f4f5"
+TEXT_MUTED = "#a1a1aa"
+ACCENT = "#3b82f6"
+ACCENT_HOVER = "#2563eb"
+STATUS_ACTIVE = "#22c55e"
+STATUS_PAUSED = "#f59e0b"
+STATUS_ERROR = "#ef4444"
+
+GITHUB_URL = "https://github.com/MrAyushBajpai/auto-brightness-windows"
+
+
+def app_base_dir():
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+def resource_path(filename):
+    base = Path(getattr(sys, "_MEIPASS", app_base_dir()))
+    return base / filename
+
 
 def exit_program(icon=None):
-    global running
+    global running, active_icon
     running = False
-    if icon:
-        icon.stop()
+    stop_event.set()
+    target_icon = icon or active_icon
+    active_icon = None
+    if target_icon:
+        target_icon.stop()
     root.quit()
     root.destroy()
 
 
-def hide_to_tray():
+def hide_to_tray(on_toggle_auto=None):
     root.withdraw()
-    create_tray_icon()
+    create_tray_icon(on_toggle_auto=on_toggle_auto)
 
 
 def restore_from_tray(icon):
+    global active_icon
     logging.info("Restoring window from tray")
-    root.deiconify()
+    active_icon = None
+    root.after(0, root.deiconify)
     icon.stop()
 
 
@@ -46,20 +78,39 @@ def default_function(icon):
     restore_from_tray(icon)
 
 
-def create_tray_icon():
-    image = Image.open("icon.ico")
+def _tray_toggle_label(_item):
+    return "Pause Auto Mode" if auto_mode else "Resume Auto Mode"
+
+
+def create_tray_icon(on_toggle_auto=None, on_exit=None):
+    global active_icon
+    image = Image.open(resource_path("icon.ico"))
+
+    def handle_toggle(_icon, _item):
+        if on_toggle_auto is not None:
+            root.after(0, on_toggle_auto)
+
+    def handle_exit(icon, _item):
+        if on_exit is not None:
+            root.after(0, lambda: on_exit(icon))
+        else:
+            root.after(0, lambda: exit_program(icon))
+
     icon = pystray.Icon(
-        name="Adaptive Brightness Control",
+        name="Auto Brightness",
         icon=image,
-        title="Adaptive Brightness Control",
+        title="Auto Brightness",
         menu=pystray.Menu(
-            pystray.MenuItem(text="Launch App", action=default_function, default=True)
+            pystray.MenuItem(text="Open", action=default_function, default=True),
+            pystray.MenuItem(text=_tray_toggle_label, action=handle_toggle),
+            pystray.MenuItem(text="Exit", action=handle_exit),
         ),
     )
 
     icon.on_left_click = lambda: default_function(icon)
+    active_icon = icon
 
-    icon_thread = threading.Thread(target=icon.run)
+    icon_thread = threading.Thread(target=icon.run, daemon=True)
     icon_thread.start()
     return icon_thread
 
@@ -145,177 +196,421 @@ def load_calibration(
     return values["low_brightness"], values["high_brightness"]
 
 
+def _get_monitor_name():
+    try:
+        monitors = sbc.list_monitors()
+        return monitors[0] if monitors else "Default display"
+    except Exception:
+        return "Default display"
+
+
+def _get_initial_brightness():
+    try:
+        values = sbc.get_brightness()
+        return values[0] if values else 50
+    except Exception:
+        return 50
+
+
+def center_window(window, width, height):
+    screen_width = window.winfo_screenwidth()
+    screen_height = window.winfo_screenheight()
+    x = (screen_width // 2) - (width // 2)
+    y = (screen_height // 2) - (height // 2)
+    window.geometry(f"{width}x{height}+{x}+{y}")
+
+
 def main():
-    global root, cap
+    global root, cap, running, auto_mode
 
-    log_file = "log.txt"
+    running = True
+    auto_mode = True
+    stop_event.clear()
+
+    base_dir = app_base_dir()
+    log_file = base_dir / "log.txt"
     logging.basicConfig(
-        filename=log_file, level=logging.INFO, format="[%(asctime)s]: %(message)s"
+        filename=str(log_file), level=logging.INFO, format="[%(asctime)s]: %(message)s"
     )
-
-    def calibrate_low_brightness():
-        nonlocal low_brightness, calibration_data_updated
-        messagebox.showinfo("Calibration", "Please aim the camera at a low-light environment and press OK to calibrate.")
-        ret, frame = cap.read()
-        if not ret:
-            logging.error("Failed to capture frame for low brightness calibration")
-            messagebox.showerror("Error", "Failed to capture frame for low brightness calibration")
-            return
-        low_brightness = frame_brightness(frame)
-        logging.info("Low brightness calibrated to: %f", low_brightness)
-        calibration_data_updated = True
-        messagebox.showinfo("Calibration", f"Low brightness calibrated to: {low_brightness:.2f}")
-
-    def calibrate_high_brightness():
-        nonlocal high_brightness, calibration_data_updated
-        messagebox.showinfo("Calibration", "Please aim the camera at a well-lit environment and press OK to calibrate.")
-        ret, frame = cap.read()
-        if not ret:
-            logging.error("Failed to capture frame for high brightness calibration")
-            messagebox.showerror("Error", "Failed to capture frame for high brightness calibration")
-            return
-        high_brightness = frame_brightness(frame)
-        logging.info("High brightness calibrated to: %f", high_brightness)
-        calibration_data_updated = True
-        messagebox.showinfo("Calibration", f"High brightness calibrated to: {high_brightness:.2f}")
-
-    def save_calibration_data():
-        save_calibration(calibration_file, low_brightness, high_brightness)
-        logging.info("Calibration data saved.")
-        messagebox.showinfo("Calibration", "Calibration data saved.")
-
-    def start_calibration():
-        calibrate_low_brightness()
-        calibrate_high_brightness()
-        save_calibration_data()
-
     clear_large_log_file(log_file, 1024 * 1024)
-
     logging.info("Program started")
 
+    cap_lock = threading.Lock()
     cap = open_camera(0)
     last_brightness = None
-
-    calibration_file = "brightness_calibration.txt"
+    calibration_file = base_dir / "brightness_calibration.txt"
     calibration_data_updated = False
     low_brightness, high_brightness = load_calibration(calibration_file)
 
+    monitor_name = _get_monitor_name()
+    shown_brightness = _get_initial_brightness()
+    camera_ok = bool(cap.isOpened())
 
-    def center_window(window, width, height):
-        screen_width = window.winfo_screenwidth()
-        screen_height = window.winfo_screenheight()
+    ctk.set_appearance_mode("dark")
+    ctk.set_default_color_theme("blue")
 
-        x = (screen_width // 2) - (width // 2)
-        y = (screen_height // 2) - (height // 2)
+    root = ctk.CTk(fg_color=WINDOW_BG)
+    root.title("Auto Brightness")
 
-        window.geometry(f"{width}x{height}+{x}+{y}")
+    window_width = 360
+    window_height = 445
+    root.geometry(f"{window_width}x{window_height}")
+    center_window(root, window_width, window_height)
+    root.resizable(False, False)
 
-    root = ThemedTk(theme="black")
-    root.title("Adaptive Brightness Control Calibration")
+    icon_path = resource_path("icon.ico")
+    if icon_path.exists():
+        root.iconbitmap(str(icon_path))
 
-    window_width = 400
-    window_height = 350
-    root.geometry(f"{window_width}x{window_height}")  # Set the initial size
-    center_window(root, window_width, window_height)  # Center the window
+    container = ctk.CTkFrame(root, fg_color="transparent")
+    container.pack(fill="both", expand=True, padx=20, pady=16)
 
-    # Set window icon
-    root.iconbitmap("icon.ico")
+    status_row = ctk.CTkFrame(container, fg_color="transparent")
+    status_row.pack(fill="x")
 
-    # Disable the maximize button
-    root.resizable(False, False)  # Disable resizing in both directions
+    status_left = ctk.CTkFrame(status_row, fg_color="transparent")
+    status_left.pack(side="left", fill="x", expand=True)
 
-    style = ttk.Style()
-    style.configure('TButton', font=('Helvetica', 12), padding=10)
+    status_line = ctk.CTkFrame(status_left, fg_color="transparent")
+    status_line.pack(anchor="w")
 
-    frame = ttk.Frame(root, padding="10")
-    frame.pack(fill=tk.BOTH, expand=True)
+    status_dot = ctk.CTkFrame(
+        status_line,
+        width=9,
+        height=9,
+        corner_radius=5,
+        fg_color=STATUS_ACTIVE if camera_ok else STATUS_ERROR,
+    )
+    status_dot.pack(side="left", padx=(0, 8))
 
-    calibrate_button = ttk.Button(frame, text="Start Calibration", command=start_calibration)
-    calibrate_button.pack(pady=10, fill=tk.X)
+    status_label = ctk.CTkLabel(
+        status_line,
+        text="Auto adjusting" if camera_ok else "Camera unavailable",
+        font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
+        text_color=TEXT_PRIMARY,
+    )
+    status_label.pack(side="left")
 
-    hide_button = ttk.Button(frame, text="Hide to Tray", command=hide_to_tray)
-    hide_button.pack(pady=10, fill=tk.X)
+    subtitle_label = ctk.CTkLabel(
+        status_left,
+        text="Reading ambient light..." if camera_ok else "Could not open webcam",
+        font=ctk.CTkFont(family="Segoe UI", size=12),
+        text_color=TEXT_MUTED,
+    )
+    subtitle_label.pack(anchor="w", pady=(2, 0))
 
-    def toggle_auto_mode():
-        global auto_mode
-        auto_mode = not auto_mode
-        if auto_mode:
-            auto_button.config(text="Pause Auto Mode")
-            logging.info("Auto brightness resumed")
+    auto_var = ctk.BooleanVar(value=True)
+
+    def apply_status_ui(ambient=None, display_pct=None, has_camera_error=False):
+        if not running:
+            return
+        if has_camera_error:
+            status_dot.configure(fg_color=STATUS_ERROR)
+            status_label.configure(text="Camera unavailable")
+            subtitle_label.configure(text="Could not read webcam frame")
+        elif auto_mode:
+            status_dot.configure(fg_color=STATUS_ACTIVE)
+            status_label.configure(text="Auto adjusting")
+            if ambient is not None:
+                subtitle_label.configure(text=f"Room light {ambient:.0f} / 255")
+            else:
+                subtitle_label.configure(text="Reading ambient light...")
         else:
-            auto_button.config(text="Resume Auto Mode")
-            logging.info("Auto brightness paused")
+            status_dot.configure(fg_color=STATUS_PAUSED)
+            status_label.configure(text="Paused")
+            if ambient is not None:
+                subtitle_label.configure(text=f"Last reading {ambient:.0f} / 255")
+            else:
+                subtitle_label.configure(text="Brightness updates paused")
 
-    auto_button = ttk.Button(frame, text="Pause Auto Mode", command=toggle_auto_mode)
-    auto_button.pack(pady=10, fill=tk.X)
+        if display_pct is not None:
+            brightness_value_label.configure(text=f"{display_pct}%")
+            brightness_bar.set(max(0.0, min(1.0, display_pct / 100.0)))
 
-    exit_button = ttk.Button(frame, text="Exit", command=lambda: exit_program(None))
-    exit_button.pack(pady=10, fill=tk.X)
+    def toggle_auto_mode(from_switch=False):
+        global auto_mode
+        if from_switch:
+            auto_mode = bool(auto_var.get())
+        else:
+            auto_mode = not auto_mode
+            auto_var.set(auto_mode)
+        logging.info("Auto brightness %s", "resumed" if auto_mode else "paused")
+        apply_status_ui(has_camera_error=not camera_ok)
 
-    def open_github_link(event):
-        webbrowser.open("https://github.com/MrAyushBajpai/auto-brightness-windows")
+    auto_switch = ctk.CTkSwitch(
+        status_row,
+        text="",
+        width=44,
+        switch_width=40,
+        switch_height=20,
+        variable=auto_var,
+        progress_color=ACCENT,
+        button_color=TEXT_PRIMARY,
+        button_hover_color="#ffffff",
+        fg_color=BORDER_COLOR,
+        command=lambda: toggle_auto_mode(from_switch=True),
+    )
+    auto_switch.pack(side="right", padx=(12, 0))
 
-    bottom_frame = ttk.Frame(root)
-    bottom_frame.pack(side=tk.BOTTOM, fill=tk.X)
+    gauge_block = ctk.CTkFrame(container, fg_color="transparent")
+    gauge_block.pack(fill="x", pady=(22, 0))
 
-    footer_label = tk.Label(bottom_frame, text="Designed by Anjali Shakya. ", fg="white", bg="#424242")
-    footer_label.pack(anchor=tk.CENTER)
+    gauge_header = ctk.CTkFrame(gauge_block, fg_color="transparent")
+    gauge_header.pack(fill="x")
 
-    github_link = tk.Label(bottom_frame, text="GitHub", fg="#0096FF", bg="#424242", cursor="hand2")
-    github_link.pack(anchor=tk.CENTER)
-    github_link.bind("<Button-1>", open_github_link)
+    ctk.CTkLabel(
+        gauge_header,
+        text="Display brightness",
+        font=ctk.CTkFont(family="Segoe UI", size=12),
+        text_color=TEXT_MUTED,
+    ).pack(side="left")
 
-    def main_loop():
-        nonlocal last_brightness
-        if running:
-            if not auto_mode:
-                root.after(POLL_INTERVAL_MS, main_loop)
-                return
+    brightness_value_label = ctk.CTkLabel(
+        gauge_header,
+        text=f"{shown_brightness}%",
+        font=ctk.CTkFont(family="Segoe UI", size=18, weight="bold"),
+        text_color=TEXT_PRIMARY,
+    )
+    brightness_value_label.pack(side="right")
 
+    brightness_bar = ctk.CTkProgressBar(
+        gauge_block,
+        height=10,
+        corner_radius=5,
+        fg_color=SURFACE_BG,
+        progress_color=ACCENT,
+        border_width=1,
+        border_color=BORDER_COLOR,
+    )
+    brightness_bar.pack(fill="x", pady=(8, 6))
+    brightness_bar.set(max(0.0, min(1.0, shown_brightness / 100.0)))
+
+    ctk.CTkLabel(
+        gauge_block,
+        text=monitor_name,
+        font=ctk.CTkFont(family="Segoe UI", size=11),
+        text_color=TEXT_MUTED,
+    ).pack(anchor="w")
+
+    ctk.CTkFrame(container, height=1, fg_color=BORDER_COLOR).pack(fill="x", pady=(16, 14))
+
+    ctk.CTkLabel(
+        container,
+        text="Calibration",
+        font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+        text_color=TEXT_PRIMARY,
+    ).pack(anchor="w", pady=(0, 8))
+
+    cal_row = ctk.CTkFrame(container, fg_color="transparent")
+    cal_row.pack(fill="x")
+    cal_row.grid_columnconfigure((0, 1), weight=1)
+
+    def refresh_calibration_labels():
+        dark_btn.configure(text=f"Set dark\n{low_brightness:.0f}")
+        bright_btn.configure(text=f"Set bright\n{high_brightness:.0f}")
+
+    def capture_calibration_frame():
+        with cap_lock:
             ret, frame = cap.read()
-            if not ret:
-                logging.error("Failed to capture frame from camera")
-                root.after(POLL_INTERVAL_MS, main_loop)
-                return
+        if not ret or frame is None:
+            return None
+        return frame_brightness(frame)
 
+    def calibrate_low():
+        nonlocal low_brightness, calibration_data_updated, last_brightness
+        messagebox.showinfo(
+            "Dark Calibration",
+            "Cover the camera or point it at the darkest part of the room, then click OK.",
+        )
+        reading = capture_calibration_frame()
+        if reading is None:
+            logging.error("Failed to capture frame for low brightness calibration")
+            messagebox.showerror("Error", "Could not capture a frame from the camera.")
+            return
+        low_brightness = reading
+        calibration_data_updated = True
+        last_brightness = None
+        save_calibration(calibration_file, low_brightness, high_brightness)
+        refresh_calibration_labels()
+        logging.info("Low brightness calibrated to: %f", low_brightness)
+        messagebox.showinfo("Dark Calibration", f"Dark point saved: {low_brightness:.1f}")
+
+    def calibrate_high():
+        nonlocal high_brightness, calibration_data_updated, last_brightness
+        messagebox.showinfo(
+            "Bright Calibration",
+            "Point the camera at the brightest part of the room or shine a light near it, then click OK.",
+        )
+        reading = capture_calibration_frame()
+        if reading is None:
+            logging.error("Failed to capture frame for high brightness calibration")
+            messagebox.showerror("Error", "Could not capture a frame from the camera.")
+            return
+        high_brightness = reading
+        calibration_data_updated = True
+        last_brightness = None
+        save_calibration(calibration_file, low_brightness, high_brightness)
+        refresh_calibration_labels()
+        logging.info("High brightness calibrated to: %f", high_brightness)
+        messagebox.showinfo("Bright Calibration", f"Bright point saved: {high_brightness:.1f}")
+
+    dark_btn = ctk.CTkButton(
+        cal_row,
+        text=f"Set dark\n{low_brightness:.0f}",
+        height=54,
+        corner_radius=8,
+        fg_color=SURFACE_BG,
+        hover_color="#2c2c32",
+        border_width=1,
+        border_color=BORDER_COLOR,
+        text_color=TEXT_PRIMARY,
+        font=ctk.CTkFont(family="Segoe UI", size=12),
+        command=calibrate_low,
+    )
+    dark_btn.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+
+    bright_btn = ctk.CTkButton(
+        cal_row,
+        text=f"Set bright\n{high_brightness:.0f}",
+        height=54,
+        corner_radius=8,
+        fg_color=SURFACE_BG,
+        hover_color="#2c2c32",
+        border_width=1,
+        border_color=BORDER_COLOR,
+        text_color=TEXT_PRIMARY,
+        font=ctk.CTkFont(family="Segoe UI", size=12),
+        command=calibrate_high,
+    )
+    bright_btn.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+
+    ctk.CTkLabel(
+        container,
+        text="Each button shows instructions before capturing a frame.",
+        font=ctk.CTkFont(family="Segoe UI", size=11),
+        text_color=TEXT_MUTED,
+    ).pack(anchor="w", pady=(8, 0))
+
+    ctk.CTkFrame(container, height=1, fg_color=BORDER_COLOR).pack(fill="x", pady=(16, 12))
+
+    footer = ctk.CTkFrame(container, fg_color="transparent")
+    footer.pack(fill="x")
+
+    ctk.CTkButton(
+        footer,
+        text="Hide to tray",
+        width=96,
+        height=30,
+        corner_radius=6,
+        fg_color=SURFACE_BG,
+        hover_color="#2c2c32",
+        border_width=1,
+        border_color=BORDER_COLOR,
+        text_color=TEXT_PRIMARY,
+        font=ctk.CTkFont(family="Segoe UI", size=12),
+        command=lambda: hide_to_tray(on_toggle_auto=toggle_auto_mode),
+    ).pack(side="left")
+
+    ctk.CTkButton(
+        footer,
+        text="Exit",
+        width=60,
+        height=30,
+        corner_radius=6,
+        fg_color="transparent",
+        hover_color="#2f1f22",
+        text_color=STATUS_ERROR,
+        font=ctk.CTkFont(family="Segoe UI", size=12),
+        command=lambda: exit_program(None),
+    ).pack(side="right")
+
+    credit_row = ctk.CTkFrame(container, fg_color="transparent")
+    credit_row.pack(fill="x", pady=(12, 0))
+
+    ctk.CTkLabel(
+        credit_row,
+        text="Designed by Anjali Shakya",
+        font=ctk.CTkFont(family="Segoe UI", size=11),
+        text_color=TEXT_MUTED,
+    ).pack(side="left")
+
+    github_label = ctk.CTkLabel(
+        credit_row,
+        text="GitHub",
+        font=ctk.CTkFont(family="Segoe UI", size=11),
+        text_color=ACCENT,
+        cursor="hand2",
+    )
+    github_label.pack(side="right")
+    github_label.bind("<Button-1>", lambda _e: webbrowser.open(GITHUB_URL))
+
+    def worker_loop():
+        nonlocal last_brightness, camera_ok
+        while not stop_event.is_set() and running:
+            if not auto_mode:
+                stop_event.wait(POLL_INTERVAL_MS / 1000.0)
+                continue
+
+            with cap_lock:
+                ret, frame = cap.read()
+
+            if not ret or frame is None:
+                camera_ok = False
+                logging.error("Failed to capture frame from camera")
+                if running and not stop_event.is_set():
+                    root.after(0, lambda: apply_status_ui(has_camera_error=True))
+                stop_event.wait(POLL_INTERVAL_MS / 1000.0)
+                continue
+
+            camera_ok = True
             avg_brightness = frame_brightness(frame)
-            screen_brightness = compute_screen_brightness(
+            target_brightness = compute_screen_brightness(
                 avg_brightness, low_brightness, high_brightness
             )
-            if should_update_brightness(screen_brightness, last_brightness):
+
+            applied = last_brightness
+            if should_update_brightness(target_brightness, last_brightness):
                 try:
-                    sbc.set_brightness(screen_brightness)
-                    last_brightness = screen_brightness
+                    sbc.set_brightness(target_brightness)
+                    last_brightness = target_brightness
+                    applied = target_brightness
                 except sbc.ScreenBrightnessError as e:
                     logging.error("Failed to set screen brightness: %s", str(e))
 
-            root.after(POLL_INTERVAL_MS, main_loop)
+            if running and not stop_event.is_set():
+                root.after(
+                    0,
+                    lambda a=avg_brightness, d=applied: apply_status_ui(
+                        ambient=a, display_pct=d, has_camera_error=False
+                    ),
+                )
 
-    root.after(POLL_INTERVAL_MS, main_loop)
+            stop_event.wait(POLL_INTERVAL_MS / 1000.0)
 
-    # Override the close button to minimize to tray
-    root.protocol("WM_DELETE_WINDOW", hide_to_tray)
+    worker = threading.Thread(target=worker_loop, daemon=True)
+    worker.start()
 
+    root.protocol("WM_DELETE_WINDOW", lambda: hide_to_tray(on_toggle_auto=toggle_auto_mode))
     root.mainloop()
 
-    # Log whether default, previous, or new data was used
+    stop_event.set()
+    worker.join(timeout=1.0)
+
     if calibration_data_updated:
         logging.info("Using new calibration data")
     else:
         logging.info("Using previous calibration data")
 
-    # Log program end
     logging.info("Program ended")
-
-    # Release the camera and close all windows
     cap.release()
     cv2.destroyAllWindows()
+
 
 if __name__ == "__main__":
     try:
         main()
     except Exception as e:
         logging.error("Exception occurred", exc_info=True)
-        messagebox.showerror("Error", f"An error occurred: {str(e)}")
+        messagebox.showerror("Error", f"An error occurred: {e!s}")
         input("Press Enter to exit...")
         sys.exit()
