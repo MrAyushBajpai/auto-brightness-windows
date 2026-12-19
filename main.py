@@ -17,6 +17,8 @@ running = True
 auto_mode = True
 DEFAULT_LOW_BRIGHTNESS = 50
 DEFAULT_HIGH_BRIGHTNESS = 255
+POLL_INTERVAL_MS = 250
+BRIGHTNESS_MIN_DELTA = 2
 
 
 def exit_program(icon=None):
@@ -85,6 +87,21 @@ def compute_screen_brightness(avg_brightness, low_brightness, high_brightness):
         return 100 if avg_brightness >= high_brightness else 0
     screen_brightness = int(((avg_brightness - low_brightness) / brightness_range) * 100)
     return max(min(screen_brightness, 100), 0)
+
+
+def open_camera(index=0):
+    if sys.platform == "win32":
+        capture = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+        if capture.isOpened():
+            return capture
+        capture.release()
+    return cv2.VideoCapture(index)
+
+
+def should_update_brightness(target, last, min_delta=BRIGHTNESS_MIN_DELTA):
+    if last is None:
+        return True
+    return abs(target - last) >= min_delta
 
 
 def save_calibration(calibration_file, low_brightness, high_brightness):
@@ -176,7 +193,8 @@ def main():
 
     logging.info("Program started")
 
-    cap = cv2.VideoCapture(0)
+    cap = open_camera(0)
+    last_brightness = None
 
     calibration_file = "brightness_calibration.txt"
     calibration_data_updated = False
@@ -248,29 +266,32 @@ def main():
     github_link.bind("<Button-1>", open_github_link)
 
     def main_loop():
+        nonlocal last_brightness
         if running:
             if not auto_mode:
-                root.after(100, main_loop)
+                root.after(POLL_INTERVAL_MS, main_loop)
                 return
 
             ret, frame = cap.read()
             if not ret:
                 logging.error("Failed to capture frame from camera")
-                root.after(100, main_loop)
+                root.after(POLL_INTERVAL_MS, main_loop)
                 return
 
             avg_brightness = frame_brightness(frame)
             screen_brightness = compute_screen_brightness(
                 avg_brightness, low_brightness, high_brightness
             )
-            try:
-                sbc.set_brightness(screen_brightness)
-            except sbc.ScreenBrightnessError as e:
-                logging.error("Failed to set screen brightness: %s", str(e))
+            if should_update_brightness(screen_brightness, last_brightness):
+                try:
+                    sbc.set_brightness(screen_brightness)
+                    last_brightness = screen_brightness
+                except sbc.ScreenBrightnessError as e:
+                    logging.error("Failed to set screen brightness: %s", str(e))
 
-            root.after(100, main_loop)
+            root.after(POLL_INTERVAL_MS, main_loop)
 
-    root.after(100, main_loop)
+    root.after(POLL_INTERVAL_MS, main_loop)
 
     # Override the close button to minimize to tray
     root.protocol("WM_DELETE_WINDOW", hide_to_tray)
