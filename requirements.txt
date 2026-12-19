@@ -3,4 +3,4 @@ numpy
 Pillow
 pystray
 screen_brightness_control
-ttkthemes
+customtkinter
