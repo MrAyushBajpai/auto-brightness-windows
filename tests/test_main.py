@@ -124,6 +124,8 @@ def test_tray_menu_exposes_open_toggle_and_exit(monkeypatch):
     fake_icon = MagicMock()
     fake_root = MagicMock()
     fake_thread = MagicMock()
+    on_toggle = MagicMock()
+    on_exit = MagicMock()
 
     def fake_icon_ctor(**kwargs):
         captured.update(kwargs)
@@ -138,12 +140,26 @@ def test_tray_menu_exposes_open_toggle_and_exit(monkeypatch):
         main.threading, "Thread", lambda target, daemon=False: fake_thread
     )
 
-    main.create_tray_icon(on_toggle_auto=MagicMock(), on_exit=MagicMock())
+    main.create_tray_icon(on_toggle_auto=on_toggle, on_exit=on_exit)
     items = list(captured["menu"].items)
     assert len(items) == 3
     assert items[0].text == "Open"
     assert items[1].text == "Pause Auto Mode"
     assert items[2].text == "Exit"
+
+    monkeypatch.setattr(main, "auto_mode", False)
+    assert items[1].text == "Resume Auto Mode"
+
+    items[1](fake_icon)
+    items[2](fake_icon)
+    assert fake_root.after.call_count == 2
+    for call in fake_root.after.call_args_list:
+        delay, callback = call.args
+        assert delay == 0
+        callback()
+
+    on_toggle.assert_called_once()
+    on_exit.assert_called_once_with(fake_icon)
 
 
 def test_exit_program_stops_icon_and_destroys_root(monkeypatch):
@@ -164,8 +180,37 @@ def test_exit_program_stops_icon_and_destroys_root(monkeypatch):
     fake_root.destroy.assert_called_once()
 
 
+def test_exit_program_stops_active_icon_when_none_passed(monkeypatch):
+    fake_icon = MagicMock()
+    fake_root = MagicMock()
+    monkeypatch.setattr(main, "root", fake_root, raising=False)
+    monkeypatch.setattr(main, "running", True)
+    monkeypatch.setattr(main, "active_icon", fake_icon)
+    main.stop_event.clear()
+
+    main.exit_program(None)
+
+    assert main.active_icon is None
+    assert main.stop_event.is_set() is True
+    main.stop_event.clear()
+    fake_icon.stop.assert_called_once()
+    fake_root.quit.assert_called_once()
+    fake_root.destroy.assert_called_once()
+
+
 def test_resource_path_finds_icon():
     assert main.resource_path("icon.ico").exists()
+
+
+def test_paths_when_frozen(monkeypatch, tmp_path):
+    exe_dir = tmp_path / "dist"
+    meipass_dir = tmp_path / "bundle"
+    monkeypatch.setattr(main.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(main.sys, "executable", str(exe_dir / "app.exe"))
+    monkeypatch.setattr(main.sys, "_MEIPASS", str(meipass_dir), raising=False)
+
+    assert main.app_base_dir() == exe_dir.resolve()
+    assert main.resource_path("icon.ico") == meipass_dir / "icon.ico"
 
 
 def test_open_camera_prefers_dshow_on_windows(monkeypatch):
