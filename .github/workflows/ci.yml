@@ -27,7 +27,7 @@ jobs:
         run: ruff check --select E,F,B,W --ignore E501 .
 
       - name: Syntax check
-        run: python -m py_compile main.py tests/test_main.py benchmarks/benchmark.py
+        run: python -m py_compile main.py tests/test_main.py benchmarks/benchmark.py packaging/version_info.py
 
       - name: Test
         run: python -m pytest -v
