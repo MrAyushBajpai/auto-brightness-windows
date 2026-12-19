@@ -128,6 +128,72 @@ def test_exit_program_stops_icon_and_destroys_root(monkeypatch):
     fake_root.destroy.assert_called_once()
 
 
+def test_open_camera_prefers_dshow_on_windows(monkeypatch):
+    calls = []
+    dshow_cap = MagicMock()
+    dshow_cap.isOpened.return_value = True
+
+    def fake_capture(*args):
+        calls.append(args)
+        return dshow_cap
+
+    monkeypatch.setattr(main.sys, "platform", "win32")
+    monkeypatch.setattr(main.cv2, "VideoCapture", fake_capture)
+
+    assert main.open_camera(0) is dshow_cap
+    assert calls == [(0, main.cv2.CAP_DSHOW)]
+    dshow_cap.release.assert_not_called()
+
+
+def test_open_camera_falls_back_when_dshow_fails(monkeypatch):
+    calls = []
+    dshow_cap = MagicMock()
+    dshow_cap.isOpened.return_value = False
+    default_cap = MagicMock()
+    default_cap.isOpened.return_value = True
+
+    def fake_capture(*args):
+        calls.append(args)
+        return dshow_cap if len(args) == 2 else default_cap
+
+    monkeypatch.setattr(main.sys, "platform", "win32")
+    monkeypatch.setattr(main.cv2, "VideoCapture", fake_capture)
+
+    assert main.open_camera(0) is default_cap
+    assert calls == [(0, main.cv2.CAP_DSHOW), (0,)]
+    dshow_cap.release.assert_called_once()
+
+
+def test_open_camera_uses_default_off_windows(monkeypatch):
+    calls = []
+    default_cap = MagicMock()
+
+    def fake_capture(*args):
+        calls.append(args)
+        return default_cap
+
+    monkeypatch.setattr(main.sys, "platform", "linux")
+    monkeypatch.setattr(main.cv2, "VideoCapture", fake_capture)
+
+    assert main.open_camera(1) is default_cap
+    assert calls == [(1,)]
+
+
+@pytest.mark.parametrize(
+    ("target", "last", "expected"),
+    [
+        (50, None, True),
+        (50, 50, False),
+        (51, 50, False),
+        (49, 50, False),
+        (52, 50, True),
+        (48, 50, True),
+    ],
+)
+def test_should_update_brightness(target, last, expected):
+    assert main.should_update_brightness(target, last) is expected
+
+
 def test_icon_file_opens_as_ico():
     icon_path = Path(__file__).resolve().parent.parent / "icon.ico"
     assert icon_path.exists()
