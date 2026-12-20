@@ -288,6 +288,22 @@ def test_open_camera_falls_back_when_dshow_fails(monkeypatch):
     dshow_cap.release.assert_called_once()
 
 
+def test_reopen_camera_releases_previous_and_opens_new(monkeypatch):
+    old_cap = MagicMock()
+    new_cap = MagicMock()
+    monkeypatch.setattr(main, "open_camera", lambda index=0: new_cap)
+
+    assert main.reopen_camera(old_cap, 0) is new_cap
+    old_cap.release.assert_called_once()
+
+
+def test_reopen_camera_handles_none(monkeypatch):
+    new_cap = MagicMock()
+    monkeypatch.setattr(main, "open_camera", lambda index=0: new_cap)
+
+    assert main.reopen_camera(None, 0) is new_cap
+
+
 def test_open_camera_uses_default_off_windows(monkeypatch):
     calls = []
     default_cap = MagicMock()
