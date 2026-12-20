@@ -1,3 +1,4 @@
+import uuid
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -218,6 +219,22 @@ def test_schedule_ui_ignores_destroyed_root(monkeypatch):
 
     main._schedule_ui(lambda: None)
     fake_root.after.assert_called_once()
+
+
+def test_single_instance_mutex_blocks_duplicate():
+    mutex_name = f"Local\\AutoBrightnessTest_{uuid.uuid4().hex}"
+    first = main.acquire_single_instance(mutex_name)
+    try:
+        assert first not in (None, False)
+        assert main.acquire_single_instance(mutex_name) is False
+    finally:
+        main.release_single_instance(first)
+
+    reacquired = main.acquire_single_instance(mutex_name)
+    try:
+        assert reacquired not in (None, False)
+    finally:
+        main.release_single_instance(reacquired)
 
 
 def test_resource_path_finds_icon():

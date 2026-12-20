@@ -1,3 +1,5 @@
+import ctypes
+import ctypes.wintypes
 import logging
 import os
 import sys
@@ -22,6 +24,8 @@ DEFAULT_LOW_BRIGHTNESS = 50
 DEFAULT_HIGH_BRIGHTNESS = 255
 POLL_INTERVAL_MS = 250
 BRIGHTNESS_MIN_DELTA = 2
+ERROR_ALREADY_EXISTS = 183
+SINGLE_INSTANCE_MUTEX = "Local\\AutoBrightnessWindowsMutex"
 
 WINDOW_BG = "#18181b"
 SURFACE_BG = "#222226"
@@ -46,6 +50,36 @@ def app_base_dir():
 def resource_path(filename):
     base = Path(getattr(sys, "_MEIPASS", app_base_dir()))
     return base / filename
+
+
+def acquire_single_instance(name=SINGLE_INSTANCE_MUTEX):
+    if sys.platform != "win32":
+        return None
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.argtypes = [
+        ctypes.wintypes.LPVOID,
+        ctypes.wintypes.BOOL,
+        ctypes.wintypes.LPCWSTR,
+    ]
+    kernel32.CreateMutexW.restype = ctypes.wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [ctypes.wintypes.HANDLE]
+    kernel32.CloseHandle.restype = ctypes.wintypes.BOOL
+    handle = kernel32.CreateMutexW(None, False, name)
+    if not handle:
+        return None
+    if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
+        kernel32.CloseHandle(handle)
+        return False
+    return handle
+
+
+def release_single_instance(handle):
+    if not handle or sys.platform != "win32":
+        return
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CloseHandle.argtypes = [ctypes.wintypes.HANDLE]
+    kernel32.CloseHandle.restype = ctypes.wintypes.BOOL
+    kernel32.CloseHandle(handle)
 
 
 def exit_program(icon=None):
@@ -246,6 +280,13 @@ def main():
     )
     if log_cleared:
         logging.info("Log file cleared due to large size")
+
+    instance_handle = acquire_single_instance()
+    if instance_handle is False:
+        logging.info("Another instance is already running")
+        messagebox.showinfo("Auto Brightness", "Auto Brightness is already running.")
+        return
+
     logging.info("Program started")
 
     cap_lock = threading.Lock()
@@ -614,6 +655,7 @@ def main():
     logging.info("Program ended")
     cap.release()
     cv2.destroyAllWindows()
+    release_single_instance(instance_handle)
 
 
 if __name__ == "__main__":
