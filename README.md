@@ -55,7 +55,7 @@ python main.py
 
 1. `open_camera()` tries `cv2.VideoCapture(0, cv2.CAP_DSHOW)` on Windows and falls back to `cv2.VideoCapture(0)`.
 2. A background worker thread reads frames every 250 ms, converts BGR to grayscale, and computes the mean pixel value (`0-255`).
-3. `compute_screen_brightness()` linearly maps that reading between `low_brightness` and `high_brightness` and clamps the result to `0-100`.
+3. `compute_screen_brightness()` linearly maps that reading between `low_brightness` and `high_brightness` and clamps the result to `10-100`.
 4. `screen_brightness_control` updates the display only when `abs(target - last) >= 2`.
 
 ## Benchmarks

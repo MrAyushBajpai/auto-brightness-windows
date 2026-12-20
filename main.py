@@ -22,6 +22,7 @@ active_icon = None
 
 DEFAULT_LOW_BRIGHTNESS = 50
 DEFAULT_HIGH_BRIGHTNESS = 255
+MIN_SCREEN_BRIGHTNESS = 10
 POLL_INTERVAL_MS = 250
 CAMERA_RETRY_INTERVAL_MS = 2000
 BRIGHTNESS_MIN_DELTA = 2
@@ -178,12 +179,17 @@ def frame_brightness(frame):
     return float(np.mean(gray))
 
 
-def compute_screen_brightness(avg_brightness, low_brightness, high_brightness):
+def compute_screen_brightness(
+    avg_brightness,
+    low_brightness,
+    high_brightness,
+    min_brightness=MIN_SCREEN_BRIGHTNESS,
+):
     brightness_range = high_brightness - low_brightness
     if brightness_range == 0:
-        return 100 if avg_brightness >= high_brightness else 0
+        return 100 if avg_brightness >= high_brightness else min_brightness
     screen_brightness = int(((avg_brightness - low_brightness) / brightness_range) * 100)
-    return max(min(screen_brightness, 100), 0)
+    return max(min(screen_brightness, 100), min_brightness)
 
 
 def open_camera(index=0):
