@@ -207,6 +207,10 @@ def should_update_brightness(target, last, min_delta=BRIGHTNESS_MIN_DELTA):
     return abs(target - last) >= min_delta
 
 
+def is_valid_calibration(low_brightness, high_brightness):
+    return low_brightness < high_brightness
+
+
 def save_calibration(calibration_file, low_brightness, high_brightness):
     with open(calibration_file, "w") as f:
         f.write("# Calibration data for Adaptive Brightness Control\n")
@@ -488,6 +492,12 @@ def main():
             logging.error("Failed to capture frame for low brightness calibration")
             messagebox.showerror("Error", "Could not capture a frame from the camera.")
             return
+        if not is_valid_calibration(reading, high_brightness):
+            messagebox.showwarning(
+                "Invalid Calibration",
+                f"Dark reading ({reading:.1f}) must be lower than the bright point ({high_brightness:.1f}).",
+            )
+            return
         low_brightness = reading
         calibration_data_updated = True
         last_brightness = None
@@ -506,6 +516,12 @@ def main():
         if reading is None:
             logging.error("Failed to capture frame for high brightness calibration")
             messagebox.showerror("Error", "Could not capture a frame from the camera.")
+            return
+        if not is_valid_calibration(low_brightness, reading):
+            messagebox.showwarning(
+                "Invalid Calibration",
+                f"Bright reading ({reading:.1f}) must be higher than the dark point ({low_brightness:.1f}).",
+            )
             return
         high_brightness = reading
         calibration_data_updated = True

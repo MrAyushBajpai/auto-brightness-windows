@@ -42,6 +42,18 @@ def test_frame_brightness_solid_frame(level):
     assert main.frame_brightness(frame) == float(level)
 
 
+@pytest.mark.parametrize(
+    ("low", "high", "expected"),
+    [
+        (50, 255, True),
+        (50, 50, False),
+        (200, 100, False),
+    ],
+)
+def test_is_valid_calibration(low, high, expected):
+    assert main.is_valid_calibration(low, high) is expected
+
+
 def test_load_calibration_creates_defaults(tmp_path):
     cal_file = tmp_path / "brightness_calibration.txt"
     low, high = main.load_calibration(cal_file)
