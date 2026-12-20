@@ -612,5 +612,6 @@ if __name__ == "__main__":
     except Exception as e:
         logging.error("Exception occurred", exc_info=True)
         messagebox.showerror("Error", f"An error occurred: {e!s}")
-        input("Press Enter to exit...")
-        sys.exit()
+        if sys.stdin is not None and sys.stdin.isatty():
+            input("Press Enter to exit...")
+        sys.exit(1)
