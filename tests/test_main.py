@@ -196,6 +196,30 @@ def test_exit_program_stops_active_icon_when_none_passed(monkeypatch):
     fake_root.destroy.assert_called_once()
 
 
+def test_hide_to_tray_skips_duplicate_icon(monkeypatch):
+    fake_root = MagicMock()
+    create_mock = MagicMock()
+    monkeypatch.setattr(main, "root", fake_root, raising=False)
+    monkeypatch.setattr(main, "active_icon", MagicMock())
+    monkeypatch.setattr(main, "create_tray_icon", create_mock)
+
+    main.hide_to_tray()
+
+    fake_root.withdraw.assert_called_once()
+    create_mock.assert_not_called()
+
+
+def test_schedule_ui_ignores_destroyed_root(monkeypatch):
+    fake_root = MagicMock()
+    fake_root.after.side_effect = RuntimeError("main thread is not in main loop")
+    monkeypatch.setattr(main, "root", fake_root, raising=False)
+    monkeypatch.setattr(main, "running", True)
+    main.stop_event.clear()
+
+    main._schedule_ui(lambda: None)
+    fake_root.after.assert_called_once()
+
+
 def test_resource_path_finds_icon():
     assert main.resource_path("icon.ico").exists()
 

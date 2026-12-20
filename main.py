@@ -4,7 +4,7 @@ import sys
 import threading
 import webbrowser
 from pathlib import Path
-from tkinter import messagebox
+from tkinter import TclError, messagebox
 
 import customtkinter as ctk
 import cv2
@@ -60,9 +60,19 @@ def exit_program(icon=None):
     root.destroy()
 
 
+def _schedule_ui(callback):
+    if not running or stop_event.is_set():
+        return
+    try:
+        root.after(0, callback)
+    except (RuntimeError, TclError):
+        return
+
+
 def hide_to_tray(on_toggle_auto=None):
     root.withdraw()
-    create_tray_icon(on_toggle_auto=on_toggle_auto)
+    if active_icon is None:
+        create_tray_icon(on_toggle_auto=on_toggle_auto)
 
 
 def restore_from_tray(icon):
@@ -560,8 +570,7 @@ def main():
             if not ret or frame is None:
                 camera_ok = False
                 logging.error("Failed to capture frame from camera")
-                if running and not stop_event.is_set():
-                    root.after(0, lambda: apply_status_ui(has_camera_error=True))
+                _schedule_ui(lambda: apply_status_ui(has_camera_error=True))
                 stop_event.wait(POLL_INTERVAL_MS / 1000.0)
                 continue
 
@@ -580,13 +589,11 @@ def main():
                 except sbc.ScreenBrightnessError as e:
                     logging.error("Failed to set screen brightness: %s", str(e))
 
-            if running and not stop_event.is_set():
-                root.after(
-                    0,
-                    lambda a=avg_brightness, d=applied: apply_status_ui(
-                        ambient=a, display_pct=d, has_camera_error=False
-                    ),
+            _schedule_ui(
+                lambda a=avg_brightness, d=applied: apply_status_ui(
+                    ambient=a, display_pct=d, has_camera_error=False
                 )
+            )
 
             stop_event.wait(POLL_INTERVAL_MS / 1000.0)
 
