@@ -1,3 +1,4 @@
+import uuid
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -76,8 +77,7 @@ def test_clear_large_log_file_truncates_over_limit(tmp_path):
     log_file = tmp_path / "log.txt"
     log_file.write_text("x" * 20)
 
-    main.clear_large_log_file(log_file, 10)
-
+    assert main.clear_large_log_file(log_file, 10) is True
     assert log_file.read_text() == ""
 
 
@@ -85,13 +85,12 @@ def test_clear_large_log_file_keeps_under_limit(tmp_path):
     log_file = tmp_path / "log.txt"
     log_file.write_text("x" * 10)
 
-    main.clear_large_log_file(log_file, 10)
-
+    assert main.clear_large_log_file(log_file, 10) is False
     assert log_file.read_text() == "x" * 10
 
 
 def test_clear_large_log_file_missing_path(tmp_path):
-    main.clear_large_log_file(tmp_path / "missing.txt", 10)
+    assert main.clear_large_log_file(tmp_path / "missing.txt", 10) is False
 
 
 def test_tray_left_click_restores_window(monkeypatch):
@@ -196,6 +195,46 @@ def test_exit_program_stops_active_icon_when_none_passed(monkeypatch):
     fake_icon.stop.assert_called_once()
     fake_root.quit.assert_called_once()
     fake_root.destroy.assert_called_once()
+
+
+def test_hide_to_tray_skips_duplicate_icon(monkeypatch):
+    fake_root = MagicMock()
+    create_mock = MagicMock()
+    monkeypatch.setattr(main, "root", fake_root, raising=False)
+    monkeypatch.setattr(main, "active_icon", MagicMock())
+    monkeypatch.setattr(main, "create_tray_icon", create_mock)
+
+    main.hide_to_tray()
+
+    fake_root.withdraw.assert_called_once()
+    create_mock.assert_not_called()
+
+
+def test_schedule_ui_ignores_destroyed_root(monkeypatch):
+    fake_root = MagicMock()
+    fake_root.after.side_effect = RuntimeError("main thread is not in main loop")
+    monkeypatch.setattr(main, "root", fake_root, raising=False)
+    monkeypatch.setattr(main, "running", True)
+    main.stop_event.clear()
+
+    main._schedule_ui(lambda: None)
+    fake_root.after.assert_called_once()
+
+
+def test_single_instance_mutex_blocks_duplicate():
+    mutex_name = f"Local\\AutoBrightnessTest_{uuid.uuid4().hex}"
+    first = main.acquire_single_instance(mutex_name)
+    try:
+        assert first not in (None, False)
+        assert main.acquire_single_instance(mutex_name) is False
+    finally:
+        main.release_single_instance(first)
+
+    reacquired = main.acquire_single_instance(mutex_name)
+    try:
+        assert reacquired not in (None, False)
+    finally:
+        main.release_single_instance(reacquired)
 
 
 def test_resource_path_finds_icon():

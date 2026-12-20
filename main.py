@@ -1,10 +1,12 @@
+import ctypes
+import ctypes.wintypes
 import logging
 import os
 import sys
 import threading
 import webbrowser
 from pathlib import Path
-from tkinter import messagebox
+from tkinter import TclError, messagebox
 
 import customtkinter as ctk
 import cv2
@@ -22,6 +24,8 @@ DEFAULT_LOW_BRIGHTNESS = 50
 DEFAULT_HIGH_BRIGHTNESS = 255
 POLL_INTERVAL_MS = 250
 BRIGHTNESS_MIN_DELTA = 2
+ERROR_ALREADY_EXISTS = 183
+SINGLE_INSTANCE_MUTEX = "Local\\AutoBrightnessWindowsMutex"
 
 WINDOW_BG = "#18181b"
 SURFACE_BG = "#222226"
@@ -48,6 +52,36 @@ def resource_path(filename):
     return base / filename
 
 
+def acquire_single_instance(name=SINGLE_INSTANCE_MUTEX):
+    if sys.platform != "win32":
+        return None
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.argtypes = [
+        ctypes.wintypes.LPVOID,
+        ctypes.wintypes.BOOL,
+        ctypes.wintypes.LPCWSTR,
+    ]
+    kernel32.CreateMutexW.restype = ctypes.wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [ctypes.wintypes.HANDLE]
+    kernel32.CloseHandle.restype = ctypes.wintypes.BOOL
+    handle = kernel32.CreateMutexW(None, False, name)
+    if not handle:
+        return None
+    if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
+        kernel32.CloseHandle(handle)
+        return False
+    return handle
+
+
+def release_single_instance(handle):
+    if not handle or sys.platform != "win32":
+        return
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CloseHandle.argtypes = [ctypes.wintypes.HANDLE]
+    kernel32.CloseHandle.restype = ctypes.wintypes.BOOL
+    kernel32.CloseHandle(handle)
+
+
 def exit_program(icon=None):
     global running, active_icon
     running = False
@@ -60,9 +94,19 @@ def exit_program(icon=None):
     root.destroy()
 
 
+def _schedule_ui(callback):
+    if not running or stop_event.is_set():
+        return
+    try:
+        root.after(0, callback)
+    except (RuntimeError, TclError):
+        return
+
+
 def hide_to_tray(on_toggle_auto=None):
     root.withdraw()
-    create_tray_icon(on_toggle_auto=on_toggle_auto)
+    if active_icon is None:
+        create_tray_icon(on_toggle_auto=on_toggle_auto)
 
 
 def restore_from_tray(icon):
@@ -120,11 +164,12 @@ def clear_large_log_file(log_path, max_size_in_bytes):
         if os.path.getsize(log_path) > max_size_in_bytes:
             with open(log_path, "w"):
                 pass
-            logging.info("Log file cleared due to large size")
+            return True
     except FileNotFoundError:
-        return
+        return False
     except OSError as e:
         logging.error("Error while clearing log file: %s", str(e))
+    return False
 
 
 def frame_brightness(frame):
@@ -229,10 +274,19 @@ def main():
 
     base_dir = app_base_dir()
     log_file = base_dir / "log.txt"
+    log_cleared = clear_large_log_file(log_file, 1024 * 1024)
     logging.basicConfig(
         filename=str(log_file), level=logging.INFO, format="[%(asctime)s]: %(message)s"
     )
-    clear_large_log_file(log_file, 1024 * 1024)
+    if log_cleared:
+        logging.info("Log file cleared due to large size")
+
+    instance_handle = acquire_single_instance()
+    if instance_handle is False:
+        logging.info("Another instance is already running")
+        messagebox.showinfo("Auto Brightness", "Auto Brightness is already running.")
+        return
+
     logging.info("Program started")
 
     cap_lock = threading.Lock()
@@ -557,8 +611,7 @@ def main():
             if not ret or frame is None:
                 camera_ok = False
                 logging.error("Failed to capture frame from camera")
-                if running and not stop_event.is_set():
-                    root.after(0, lambda: apply_status_ui(has_camera_error=True))
+                _schedule_ui(lambda: apply_status_ui(has_camera_error=True))
                 stop_event.wait(POLL_INTERVAL_MS / 1000.0)
                 continue
 
@@ -577,13 +630,11 @@ def main():
                 except sbc.ScreenBrightnessError as e:
                     logging.error("Failed to set screen brightness: %s", str(e))
 
-            if running and not stop_event.is_set():
-                root.after(
-                    0,
-                    lambda a=avg_brightness, d=applied: apply_status_ui(
-                        ambient=a, display_pct=d, has_camera_error=False
-                    ),
+            _schedule_ui(
+                lambda a=avg_brightness, d=applied: apply_status_ui(
+                    ambient=a, display_pct=d, has_camera_error=False
                 )
+            )
 
             stop_event.wait(POLL_INTERVAL_MS / 1000.0)
 
@@ -604,6 +655,7 @@ def main():
     logging.info("Program ended")
     cap.release()
     cv2.destroyAllWindows()
+    release_single_instance(instance_handle)
 
 
 if __name__ == "__main__":
@@ -612,5 +664,6 @@ if __name__ == "__main__":
     except Exception as e:
         logging.error("Exception occurred", exc_info=True)
         messagebox.showerror("Error", f"An error occurred: {e!s}")
-        input("Press Enter to exit...")
-        sys.exit()
+        if sys.stdin is not None and sys.stdin.isatty():
+            input("Press Enter to exit...")
+        sys.exit(1)
