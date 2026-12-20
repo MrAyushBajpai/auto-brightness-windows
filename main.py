@@ -23,6 +23,7 @@ active_icon = None
 DEFAULT_LOW_BRIGHTNESS = 50
 DEFAULT_HIGH_BRIGHTNESS = 255
 POLL_INTERVAL_MS = 250
+CAMERA_RETRY_INTERVAL_MS = 2000
 BRIGHTNESS_MIN_DELTA = 2
 ERROR_ALREADY_EXISTS = 183
 SINGLE_INSTANCE_MUTEX = "Local\\AutoBrightnessWindowsMutex"
@@ -192,6 +193,12 @@ def open_camera(index=0):
             return capture
         capture.release()
     return cv2.VideoCapture(index)
+
+
+def reopen_camera(current_cap, index=0):
+    if current_cap is not None:
+        current_cap.release()
+    return open_camera(index)
 
 
 def should_update_brightness(target, last, min_delta=BRIGHTNESS_MIN_DELTA):
@@ -599,7 +606,9 @@ def main():
     ).pack(anchor="center")
 
     def worker_loop():
+        global cap
         nonlocal last_brightness, camera_ok
+        camera_error_logged = False
         while not stop_event.is_set() and running:
             if not auto_mode:
                 stop_event.wait(POLL_INTERVAL_MS / 1000.0)
@@ -610,11 +619,23 @@ def main():
 
             if not ret or frame is None:
                 camera_ok = False
-                logging.error("Failed to capture frame from camera")
+                if not camera_error_logged:
+                    logging.error(
+                        "Failed to capture frame from camera; retrying every %ss",
+                        CAMERA_RETRY_INTERVAL_MS / 1000.0,
+                    )
+                    camera_error_logged = True
                 _schedule_ui(lambda: apply_status_ui(has_camera_error=True))
-                stop_event.wait(POLL_INTERVAL_MS / 1000.0)
+                if stop_event.wait(CAMERA_RETRY_INTERVAL_MS / 1000.0):
+                    break
+                if running and not stop_event.is_set():
+                    with cap_lock:
+                        cap = reopen_camera(cap, 0)
                 continue
 
+            if camera_error_logged:
+                logging.info("Camera reconnected")
+                camera_error_logged = False
             camera_ok = True
             avg_brightness = frame_brightness(frame)
             target_brightness = compute_screen_brightness(
