@@ -76,8 +76,7 @@ def test_clear_large_log_file_truncates_over_limit(tmp_path):
     log_file = tmp_path / "log.txt"
     log_file.write_text("x" * 20)
 
-    main.clear_large_log_file(log_file, 10)
-
+    assert main.clear_large_log_file(log_file, 10) is True
     assert log_file.read_text() == ""
 
 
@@ -85,13 +84,12 @@ def test_clear_large_log_file_keeps_under_limit(tmp_path):
     log_file = tmp_path / "log.txt"
     log_file.write_text("x" * 10)
 
-    main.clear_large_log_file(log_file, 10)
-
+    assert main.clear_large_log_file(log_file, 10) is False
     assert log_file.read_text() == "x" * 10
 
 
 def test_clear_large_log_file_missing_path(tmp_path):
-    main.clear_large_log_file(tmp_path / "missing.txt", 10)
+    assert main.clear_large_log_file(tmp_path / "missing.txt", 10) is False
 
 
 def test_tray_left_click_restores_window(monkeypatch):

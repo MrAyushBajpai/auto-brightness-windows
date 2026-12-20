@@ -120,11 +120,12 @@ def clear_large_log_file(log_path, max_size_in_bytes):
         if os.path.getsize(log_path) > max_size_in_bytes:
             with open(log_path, "w"):
                 pass
-            logging.info("Log file cleared due to large size")
+            return True
     except FileNotFoundError:
-        return
+        return False
     except OSError as e:
         logging.error("Error while clearing log file: %s", str(e))
+    return False
 
 
 def frame_brightness(frame):
@@ -229,10 +230,12 @@ def main():
 
     base_dir = app_base_dir()
     log_file = base_dir / "log.txt"
+    log_cleared = clear_large_log_file(log_file, 1024 * 1024)
     logging.basicConfig(
         filename=str(log_file), level=logging.INFO, format="[%(asctime)s]: %(message)s"
     )
-    clear_large_log_file(log_file, 1024 * 1024)
+    if log_cleared:
+        logging.info("Log file cleared due to large size")
     logging.info("Program started")
 
     cap_lock = threading.Lock()
