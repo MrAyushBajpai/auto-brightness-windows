@@ -12,10 +12,10 @@ import main
 @pytest.mark.parametrize(
     ("avg", "low", "high", "expected"),
     [
-        (50, 50, 255, 0),
+        (50, 50, 255, 10),
         (255, 50, 255, 100),
         (152.5, 50, 255, 50),
-        (0, 50, 255, 0),
+        (0, 50, 255, 10),
         (300, 50, 255, 100),
         (75, 50, 150, 25),
     ],
@@ -27,13 +27,17 @@ def test_compute_screen_brightness(avg, low, high, expected):
 @pytest.mark.parametrize(
     ("avg", "bound", "expected"),
     [
-        (99, 100, 0),
+        (99, 100, 10),
         (100, 100, 100),
         (150, 100, 100),
     ],
 )
 def test_compute_screen_brightness_equal_bounds(avg, bound, expected):
     assert main.compute_screen_brightness(avg, bound, bound) == expected
+
+
+def test_compute_screen_brightness_custom_floor():
+    assert main.compute_screen_brightness(50, 50, 255, min_brightness=0) == 0
 
 
 @pytest.mark.parametrize("level", [0, 120, 255])
