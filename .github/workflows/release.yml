@@ -9,7 +9,7 @@ on:
       version:
         description: "Release version (X.Y.Z, without v prefix)"
         required: true
-        default: "2.0.0"
+        default: "2.1.0"
 
 permissions:
   contents: write
@@ -75,11 +75,17 @@ jobs:
             --version-file build/version_info.txt `
             main.py
 
-      - name: Verify executable metadata
+      - name: Verify executable metadata and bundle
         shell: pwsh
         run: |
           $exe = "dist\AutoBrightness\AutoBrightness.exe"
           if (!(Test-Path $exe)) { throw "Missing $exe" }
+          foreach ($asset in @(
+            "dist\AutoBrightness\_internal\customtkinter",
+            "dist\AutoBrightness\_internal\icon.ico"
+          )) {
+            if (!(Test-Path $asset)) { throw "Missing bundled asset: $asset" }
+          }
           $info = (Get-Item $exe).VersionInfo
           Write-Host "ProductName: $($info.ProductName)"
           Write-Host "FileVersion: $($info.FileVersion)"
